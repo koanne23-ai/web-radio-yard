@@ -1,0 +1,14 @@
+{
+  "name": "web-radio-yard",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Browser-based push-to-talk radio for crane channels",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
