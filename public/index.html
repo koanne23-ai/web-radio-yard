@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827"><title>WEB RADIO · YARD</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;color:#eef3fb;background:#101827}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(145deg,#17243a,#0d1420)}
+main{max-width:520px;margin:0 auto;padding:24px 18px 40px}.brand{font-size:13px;letter-spacing:2px;color:#9db3d1;font-weight:800}
+h1{font-size:30px;margin:5px 0 4px}.sub{color:#a8b7ca;font-size:14px;margin:0 0 22px}
+.panel{background:#1b293d;border:1px solid #30415a;border-radius:18px;padding:18px;margin:14px 0}
+label{display:block;font-size:13px;color:#b9c8da;margin:0 0 7px}
+input,select{width:100%;padding:14px;border:1px solid #40536d;border-radius:11px;background:#111c2c;color:white;font-size:16px;margin-bottom:14px}
+button{border:0;border-radius:13px;padding:14px 16px;font-size:16px;font-weight:800;cursor:pointer}
+.primary{width:100%;background:#3b82f6;color:white}.talk{width:100%;height:150px;background:#1d4ed8;color:white;font-size:24px;touch-action:none;user-select:none}
+.talk:disabled{background:#42516a;color:#b9c4d2}.talk.active{background:#dc3e50;transform:scale(.99)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.status{font-size:13px;color:#a9bdd5}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#718096;margin-right:7px}.dot.on{background:#31d18b}
+#members{padding-left:18px;color:#dce7f5;font-size:14px;line-height:1.9}.hidden{display:none}.hint{font-size:12px;line-height:1.6;color:#8fa3bd}
+</style>
+</head>
+<body><main>
+<div class="brand">YARD COMMUNICATION</div><h1>WEB RADIO</h1><p class="sub">크레인별 실시간 음성 무전 테스트</p>
+<section class="panel" id="setup">
+<label for="name">사용자 이름</label><input id="name" maxlength="20" placeholder="예: 홍길동 / 신호수">
+<label for="channel">통신 채널</label><select id="channel"></select>
+<button class="primary" id="join">채널 접속</button>
+<p class="hint">마이크 권한을 허용해야 음성 송수신이 가능합니다.</p>
+</section>
+<section class="panel hidden" id="radio">
+<div class="row"><div><strong id="channelTitle">크레인 1호기</strong><div class="status" id="status"><span class="dot"></span>접속 중</div></div><button id="leave" style="background:#34445c;color:white;padding:10px 13px">나가기</button></div>
+<p class="hint">아래 버튼을 누르고 있는 동안에만 송신됩니다.</p>
+<button class="talk" id="talk" disabled>접속 중…</button>
+<h3 style="font-size:15px;margin:20px 0 5px">채널 참여자 <span id="count"></span></h3><ul id="members"></ul>
+</section>
+<p class="hint">※ 초기 시험용 버전입니다. 실제 크레인 작업·비상 통신의 유일한 수단으로 사용하지 마세요.</p>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+for(let i=1;i<=16;i++){const o=document.createElement("option");o.value="crane-"+i;o.textContent="크레인 "+i+"호기";$("channel").append(o)}
+let socket=null,stream=null,channel="",selfId="",peers=new Map(),roster=[];
+const ice={iceServers:[{urls:"stun:stun.l.google.com:19302"}]};
+function setStatus(text,on=false){$("status").innerHTML='<span class="dot '+(on?"on":"")+'"></span>'+text}
+function send(to,data){if(socket?.connected)socket.emit("signal",{to,data})}
+function makePeer(id,offerer){
+ if(peers.has(id))return peers.get(id);
+ const pc=new RTCPeerConnection(ice);peers.set(id,pc);
+ stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+ pc.onicecandidate=e=>{if(e.candidate)send(id,{candidate:e.candidate})};
+ pc.ontrack=e=>{let audio=document.getElementById("audio-"+id);if(!audio){audio=document.createElement("audio");audio.id="audio-"+id;audio.autoplay=true;audio.playsInline=true;document.body.append(audio)}audio.srcObject=e.streams[0]};
+ pc.onconnectionstatechange=()=>{if(pc.connectionState==="failed"||pc.connectionState==="closed")removePeer(id)};
+ if(offerer)pc.createOffer().then(d=>pc.setLocalDescription(d)).then(()=>send(id,{description:pc.localDescription})).catch(console.error);
+ return pc;
+}
+function removePeer(id){const pc=peers.get(id);if(pc)pc.close();peers.delete(id);document.getElementById("audio-"+id)?.remove()}
+function renderRoster(list){roster=list||[];$("count").textContent="("+roster.length+"명)";$("members").innerHTML="";roster.forEach(p=>{const li=document.createElement("li");li.textContent=p.name+(p.id===selfId?" (나)":"");$("members").append(li)})}
+async function leave(){
+ if(socket){socket.emit("talking",false);socket.disconnect();socket=null}
+ peers.forEach(pc=>pc.close());peers.clear();document.querySelectorAll("audio[id^=audio-]").forEach(a=>a.remove());
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ $("radio").classList.add("hidden");$("setup").classList.remove("hidden");$("talk").classList.remove("active");$("talk").disabled=true;
+}
+async function join(){
+ try{
+  $("join").disabled=true;$("join").textContent="마이크 확인 중…";
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  stream.getAudioTracks().forEach(t=>t.enabled=false);
+  channel=$("channel").value;socket=io();socket.on("connect",()=>socket.emit("join",{channel,name:$("name").value.trim()||"작업자"}));
+  socket.on("joined",({selfId:id,peers:existing})=>{selfId=id;$("setup").classList.add("hidden");$("radio").classList.remove("hidden");$("channelTitle").textContent="크레인 "+channel.split("-")[1]+"호기";$("talk").disabled=false;$("talk").textContent="누르고 말하기";setStatus("연결됨 · 마이크 준비 완료",true);existing.forEach(p=>makePeer(p.id,false))});
+  socket.on("peer-joined",p=>{makePeer(p.id,true)});
+  socket.on("signal",async({from,data})=>{const pc=makePeer(from,false);try{if(data.description){await pc.setRemoteDescription(data.description);if(data.description.type==="offer"){const answer=await pc.createAnswer();await pc.setLocalDescription(answer);send(from,{description:pc.localDescription})}}else if(data.candidate){await pc.addIceCandidate(data.candidate)}}catch(e){console.warn("signal",e)}});
+  socket.on("peer-left",({id})=>removePeer(id));socket.on("roster",renderRoster);
+  socket.on("connect_error",()=>setStatus("서버 연결 오류"));
+  socket.on("disconnect",()=>setStatus("연결 끊김"));
+ }catch(e){alert("마이크를 사용할 수 없습니다. 브라우저의 마이크 권한을 확인해 주세요. ("+e.message+")");if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+ finally{$("join").disabled=false;$("join").textContent="채널 접속"}
+}
+function talkStart(e){if(e)e.preventDefault();if(!stream||!socket?.connected)return;stream.getAudioTracks().forEach(t=>t.enabled=true);socket.emit("talking",true);$("talk").classList.add("active");$("talk").textContent="송신 중…"}
+function talkEnd(e){if(e)e.preventDefault();if(!stream)return;stream.getAudioTracks().forEach(t=>t.enabled=false);socket?.emit("talking",false);$("talk").classList.remove("active");$("talk").textContent="누르고 말하기"}
+$("join").addEventListener("click",join);$("leave").addEventListener("click",leave);
+$("talk").addEventListener("pointerdown",talkStart);["pointerup","pointerleave","pointercancel"].forEach(ev=>$("talk").addEventListener(ev,talkEnd));
+window.addEventListener("beforeunload",()=>{if(socket)socket.disconnect()});
+</script></body></html>
